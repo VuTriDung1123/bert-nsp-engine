@@ -1,0 +1,15 @@
+# Environments
+venv/
+__pycache__/
+
+# Data and Models
+data/
+models/
+*.pt
+*.bin
+*.safetensors
+
+# IDEs and OS files
+.vscode/
+.idea/
+.DS_Store
