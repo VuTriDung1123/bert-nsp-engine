@@ -41,16 +41,29 @@ def train_model():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Thiết bị: {device}")
 
-    # Đổi tên thư mục lưu mô hình để không đè lên bản tiếng Anh
     save_path = os.path.join("..", "models", "bert-nsp-vi-v1")
+    state_file = os.path.join(save_path, "training_state.json")
 
-    if os.path.exists(save_path) and os.listdir(save_path):
-        print("Đang load Checkpoint Tiếng Việt cũ...")
+    # Đọc danh sách các chunk đã hoàn thành (nếu có)
+    completed_chunks = []
+    if os.path.exists(state_file):
+        with open(state_file, "r") as f:
+            state_data = json.load(f)
+            completed_chunks = state_data.get("completed_chunks", [])
+            print(
+                f"Đã đọc sổ tay: Phát hiện {len(completed_chunks)} file chunk đã học xong từ trước."
+            )
+
+    if os.path.exists(save_path) and [
+        f
+        for f in os.listdir(save_path)
+        if f.endswith(".bin") or f.endswith(".safetensors")
+    ]:
+        print("Đang load trọng số (Checkpoint) Tiếng Việt cũ...")
         tokenizer = BertTokenizer.from_pretrained(save_path)
         model = BertForNextSentencePrediction.from_pretrained(save_path)
     else:
-        print("Đang tải mô hình Multilingual BERT (hỗ trợ Tiếng Việt)...")
-        # ĐÂY LÀ ĐIỂM KHÁC BIỆT CỐT LÕI MANG LẠI SỨC MẠNH ĐA NGỮ
+        print("Đang tải mô hình Multilingual BERT gốc...")
         model_name = "bert-base-multilingual-cased"
         tokenizer = BertTokenizer.from_pretrained(model_name)
         model = BertForNextSentencePrediction.from_pretrained(model_name)
@@ -58,56 +71,78 @@ def train_model():
     model.to(device)
     optimizer = AdamW(model.parameters(), lr=2e-5)
 
-    # Trỏ vào thư mục chứa dữ liệu tiếng Việt
     processed_dir = os.path.join("..", "data", "processed_vi")
-    chunk_files = [f for f in os.listdir(processed_dir) if f.endswith(".jsonl")]
+    chunk_files = sorted([f for f in os.listdir(processed_dir) if f.endswith(".jsonl")])
 
     if not chunk_files:
-        print("Không tìm thấy file data. Hãy chạy data_loader_vi.py trước.")
+        print("Không tìm thấy file data.")
         return
 
-    first_chunk = os.path.join(processed_dir, chunk_files[0])
-    print(f"\nHuấn luyện trên file: {chunk_files[0]}")
-
-    dataset = NSPChunkDataset(first_chunk, tokenizer)
-    dataloader = DataLoader(dataset, batch_size=16, shuffle=True)
+    num_chunks_to_train = min(10, len(chunk_files))
+    target_chunks = chunk_files[:num_chunks_to_train]
 
     model.train()
-    total_loss = 0
-    progress_bar = tqdm(dataloader, desc="Training VI")
 
     try:
-        for batch in progress_bar:
-            input_ids = batch["input_ids"].to(device)
-            attention_mask = batch["attention_mask"].to(device)
-            token_type_ids = batch["token_type_ids"].to(device)
-            labels = batch["labels"].to(device)
+        for idx, chunk_file in enumerate(target_chunks, 1):
+            # LOGIC BỎ QUA CÁC CHUNK ĐÃ HỌC
+            if chunk_file in completed_chunks:
+                print(f"\n[BỎ QUA] File {chunk_file} đã được học xong từ lần trước.")
+                continue
 
-            optimizer.zero_grad()
-            outputs = model(
-                input_ids=input_ids,
-                attention_mask=attention_mask,
-                token_type_ids=token_type_ids,
-                labels=labels,
+            print(f"\n[{idx}/{num_chunks_to_train}] Đang huấn luyện file: {chunk_file}")
+            chunk_path = os.path.join(processed_dir, chunk_file)
+
+            dataset = NSPChunkDataset(chunk_path, tokenizer)
+            dataloader = DataLoader(dataset, batch_size=16, shuffle=True)
+
+            total_loss = 0
+            progress_bar = tqdm(dataloader, desc=f"Training {chunk_file}")
+
+            for batch in progress_bar:
+                input_ids = batch["input_ids"].to(device)
+                attention_mask = batch["attention_mask"].to(device)
+                token_type_ids = batch["token_type_ids"].to(device)
+                labels = batch["labels"].to(device)
+
+                optimizer.zero_grad()
+                outputs = model(
+                    input_ids=input_ids,
+                    attention_mask=attention_mask,
+                    token_type_ids=token_type_ids,
+                    labels=labels,
+                )
+
+                loss = outputs.loss
+                loss.backward()
+                optimizer.step()
+
+                total_loss += loss.item()
+                progress_bar.set_postfix({"loss": loss.item()})
+
+            print(
+                f"Hoàn tất file {chunk_file}! Loss trung bình: {total_loss / len(dataloader):.4f}"
             )
 
-            loss = outputs.loss
-            loss.backward()
-            optimizer.step()
+            # Lưu Mô hình
+            os.makedirs(save_path, exist_ok=True)
+            model.save_pretrained(save_path)
+            tokenizer.save_pretrained(save_path)
 
-            total_loss += loss.item()
-            progress_bar.set_postfix({"loss": loss.item()})
+            # Cập nhật vào sổ tay là đã học xong chunk này
+            completed_chunks.append(chunk_file)
+            with open(state_file, "w") as f:
+                json.dump({"completed_chunks": completed_chunks}, f)
 
-        print(f"\nHoàn tất! Loss: {total_loss / len(dataloader):.4f}")
-        os.makedirs(save_path, exist_ok=True)
-        model.save_pretrained(save_path)
-        tokenizer.save_pretrained(save_path)
+            print(
+                f"-> Đã ghi sổ và lưu Checkpoint thành công. Chuyển sang chunk tiếp theo..."
+            )
 
     except KeyboardInterrupt:
-        print("\n[LƯU Ý] Đã dừng. Đang lưu Checkpoint...")
-        os.makedirs(save_path, exist_ok=True)
-        model.save_pretrained(save_path)
-        tokenizer.save_pretrained(save_path)
+        print("\n[LƯU Ý] Đã nhận lệnh dừng đột ngột (Ctrl + C).")
+        print(
+            "Mô hình sẽ bảo lưu toàn bộ tiến độ của các chunk ĐÃ HOÀN THÀNH 100%. Lần sau chạy sẽ tự động bỏ qua chúng."
+        )
 
 
 if __name__ == "__main__":
