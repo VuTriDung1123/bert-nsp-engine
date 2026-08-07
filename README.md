@@ -1,7 +1,7 @@
 <div align="center">
   <h1>🧠 BERT Next Sentence Prediction (NSP) Engine</h1>
-  <p><b>Hệ thống Trí tuệ Nhân tạo Phân tích Ngữ cảnh & Logic Tiếng Việt Chuẩn Doanh Nghiệp</b></p>
-  
+  <p><b>Hệ thống Trí tuệ Nhân tạo Phân tích Ngữ cảnh & Logic Tiếng Việt</b></p>
+  <p> ĐÂY LÀ CHỈ ĐỒ ÁN CÁ NHÂN, NẾU CÓ LÀ SAI SÓT THÌ THÔNG CẢM ;-; <p> 
   <p>
     <img src="https://img.shields.io/badge/Python-3.8+-blue.svg" alt="Python">
     <img src="https://img.shields.io/badge/PyTorch-2.0+-EE4C2C.svg" alt="PyTorch">
