@@ -120,3 +120,4 @@ yarl==1.24.5
 gradio==4.42.0
 fastapi
 uvicorn
+python-multipart
